@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Chat Study</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="hub">
+    <div class="column column-left">
+      <div id="start-buttons"></div>
+      <button id="end-chat" disabled>End Chat</button>
+    </div>
+
+    <div class="column column-middle">
+      <div id="messages" class="messages"></div>
+      <div class="message-input">
+        <input id="message-box" type="text" placeholder="Type your response..." disabled />
+        <button id="send" disabled>Send</button>
+      </div>
+    </div>
+
+    <div class="column column-right">
+      <div id="cards"></div>
+      <div id="comment-section" class="comment-section hidden">
+        <textarea id="comment-box" placeholder="Leave a comment about your selection..."></textarea>
+        <button id="comment-submit">Submit</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div class="modal">
+      <p id="modal-text"></p>
+      <button id="modal-button"></button>
+    </div>
+  </div>
+
+  <script type="module" src="/js/chatHub.js"></script>
+</body>
+</html>

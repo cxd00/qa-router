@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ES2020",
+    "moduleResolution": "node",
+    "outDir": "public/js",
+    "rootDir": "src/client"
+  },
+  "include": ["src/client/**/*.ts"]
+}
