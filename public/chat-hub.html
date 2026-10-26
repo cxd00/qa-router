@@ -13,9 +13,11 @@
     </div>
 
     <div class="column column-middle">
+      <div id="topic-banner" class="topic-banner hidden"></div>
       <div id="messages" class="messages"></div>
       <div class="message-input">
         <input id="message-box" type="text" placeholder="Type your response..." disabled />
+        <button id="mic" type="button" class="mic-button" title="Dictate your response" aria-label="Dictate your response" aria-pressed="false" disabled>&#127908;</button>
         <button id="send" disabled>Send</button>
       </div>
     </div>
@@ -23,7 +25,7 @@
     <div class="column column-right">
       <div id="cards"></div>
       <div id="comment-section" class="comment-section hidden">
-        <textarea id="comment-box" placeholder="Leave a comment about your selection..."></textarea>
+        <textarea id="comment-box" placeholder="Talk about why you chose the option that you did, and also why you did not choose the options that you didn't."></textarea>
         <button id="comment-submit">Submit</button>
       </div>
     </div>

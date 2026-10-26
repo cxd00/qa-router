@@ -89,7 +89,7 @@ app.post("/api/chat/generate", (req, res) => {
 });
 
 app.post("/api/chat/select", (req, res) => {
-  const { participantId, scenarioNumber, topic, turn, subpromptNumber, text } = req.body;
+  const { participantId, scenarioNumber, topic, turn, subpromptNumber, text, votes } = req.body;
 
   if (!participantId || !scenarioNumber || !topic || !turn || !subpromptNumber) {
     res.status(400).json({ error: "Missing required fields." });
@@ -103,6 +103,18 @@ app.post("/api/chat/select", (req, res) => {
     subpromptNumber,
     message: text,
   });
+
+  if (Array.isArray(votes)) {
+    for (const entry of votes) {
+      appendLogRow(topicLogPath(participantId, scenarioNumber, topic), {
+        event: "card_vote",
+        turn,
+        role: "participant",
+        subpromptNumber: entry.subpromptNumber,
+        message: String(entry.vote),
+      });
+    }
+  }
 
   res.json({ ok: true });
 });
