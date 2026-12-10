@@ -1,8 +1,10 @@
 export {};
 const REQUIRED_SELECTIONS = 5;
 
-// Placeholder topics for now.
-const TOPICS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+interface Topic {
+  id: string;
+  text: string;
+}
 
 const params = new URLSearchParams(window.location.search);
 const participantId = params.get("participantId") ?? "";
@@ -15,25 +17,37 @@ const errorEl = document.getElementById("error") as HTMLElement;
 
 const selected = new Set<string>();
 
-for (const topic of TOPICS) {
-  const label = document.createElement("label");
+// Topics come from prompts/topics.csv via the server.
+async function renderTopics(): Promise<void> {
+  const response = await fetch("/api/topics").catch(() => null);
+  if (!response || !response.ok) {
+    errorEl.textContent = "Could not load topics. Please refresh the page.";
+    return;
+  }
+  const { topics } = (await response.json()) as { topics: Topic[] };
 
-  const checkbox = document.createElement("input");
-  checkbox.type = "checkbox";
-  checkbox.value = topic;
+  for (const topic of topics) {
+    const label = document.createElement("label");
 
-  checkbox.addEventListener("change", () => {
-    if (checkbox.checked) {
-      selected.add(topic);
-    } else {
-      selected.delete(topic);
-    }
-    updateUI();
-  });
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = topic.id;
 
-  label.appendChild(checkbox);
-  label.append(` ${topic}`);
-  list.appendChild(label);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) {
+        selected.add(topic.id);
+      } else {
+        selected.delete(topic.id);
+      }
+      updateUI();
+    });
+
+    const text = document.createElement("span");
+    text.textContent = topic.text;
+
+    label.append(checkbox, text);
+    list.appendChild(label);
+  }
 }
 
 function updateUI(): void {
@@ -69,3 +83,4 @@ submitButton.addEventListener("click", async () => {
 });
 
 updateUI();
+void renderTopics();

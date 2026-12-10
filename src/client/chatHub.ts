@@ -1,5 +1,6 @@
 export {};
 const TURN_LIMIT = 10;
+// One card per prompt file in prompts/.
 const CARD_COUNT = 5;
 
 interface Candidate {
@@ -7,11 +8,12 @@ interface Candidate {
   text: string;
 }
 
-type Vote = "up" | "down" | "none";
+// Selecting this option clears the card's others, and selecting any other clears it.
+const EXCLUSIVE_OPTION = "none";
 
-interface CandidateVote {
+interface CandidateRating {
   subpromptNumber: number;
-  vote: Vote;
+  options: string[];
 }
 
 interface ChatMessage {
@@ -22,19 +24,8 @@ interface ChatMessage {
 const params = new URLSearchParams(window.location.search);
 const participantId = params.get("participantId") ?? "";
 const scenarioNumber = params.get("scenarioNumber") ?? "";
-// Placeholder participant-facing topic strings, keyed by topic option.
-const TOPIC_STRINGS: Record<string, string> = {
-  A: "Placeholder topic string for A.",
-  B: "Placeholder topic string for B.",
-  C: "Placeholder topic string for C.",
-  D: "Placeholder topic string for D.",
-  E: "Placeholder topic string for E.",
-  F: "Placeholder topic string for F.",
-  G: "Placeholder topic string for G.",
-  H: "Placeholder topic string for H.",
-  I: "Placeholder topic string for I.",
-  J: "Placeholder topic string for J.",
-};
+// Participant-facing topic text by topic ID, loaded from the server (prompts/topics.csv).
+const topicText = new Map<string, string>();
 
 const topics = (params.get("topics") ?? "").split(",").filter(Boolean);
 
@@ -43,6 +34,8 @@ const endChatButton = document.getElementById("end-chat") as HTMLButtonElement;
 const topicBannerEl = document.getElementById("topic-banner") as HTMLElement;
 const messagesEl = document.getElementById("messages") as HTMLElement;
 const messageBox = document.getElementById("message-box") as HTMLInputElement;
+const DEFAULT_PLACEHOLDER = messageBox.placeholder;
+const FIRST_TURN_PLACEHOLDER = "Type your response to the topic above...";
 const sendButton = document.getElementById("send") as HTMLButtonElement;
 const micButton = document.getElementById("mic") as HTMLButtonElement;
 const cardsEl = document.getElementById("cards") as HTMLElement;
@@ -64,7 +57,9 @@ let conversation: ChatMessage[] = [];
 let currentCandidates: Candidate[] = [];
 let pendingCandidate: Candidate | null = null;
 let finalizing = false;
-const votes = new Map<number, Vote>();
+// Options offered on each card, sent by the server with the candidates (prompts/card_options.txt).
+let cardOptions: string[] = [];
+const selectedOptions = new Map<number, Set<string>>();
 const cardEls = new Map<number, HTMLElement>();
 let approveButton: HTMLButtonElement | null = null;
 let approveTipTimer: number | undefined;
@@ -96,7 +91,7 @@ function renderTopicBanner(): void {
     topicBannerEl.textContent = "";
     return;
   }
-  topicBannerEl.textContent = `Topic: ${TOPIC_STRINGS[activeTopic] ?? activeTopic}`;
+  topicBannerEl.textContent = `Topic: ${topicText.get(activeTopic) ?? activeTopic}`;
   topicBannerEl.classList.remove("hidden");
 }
 
@@ -120,13 +115,17 @@ function renderMessages(): void {
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
-function allVoted(): boolean {
-  return currentCandidates.length > 0 && currentCandidates.every((c) => (votes.get(c.subpromptNumber) ?? "none") !== "none");
+function isExclusive(option: string): boolean {
+  return option.toLowerCase() === EXCLUSIVE_OPTION;
+}
+
+function allRated(): boolean {
+  return currentCandidates.length > 0 && currentCandidates.every((c) => (selectedOptions.get(c.subpromptNumber)?.size ?? 0) > 0);
 }
 
 function refreshApprove(): void {
   if (!approveButton) return;
-  const ready = allVoted();
+  const ready = allRated();
   approveButton.classList.toggle("not-ready", !ready);
   approveButton.setAttribute("aria-disabled", String(!ready));
 }
@@ -139,15 +138,15 @@ function buildApproveControl(): HTMLElement {
   button.type = "button";
   button.className = "approve-check";
   button.textContent = "\u2713";
-  button.setAttribute("aria-label", "Confirm this message and save your thumbs");
+  button.setAttribute("aria-label", "Confirm this message and save your ratings");
 
   const tip = document.createElement("div");
   tip.className = "approve-tip";
   tip.setAttribute("role", "tooltip");
-  tip.textContent = "Give every comment a thumbs up or thumbs down before confirming.";
+  tip.textContent = "Select at least one option for every comment before confirming.";
 
   button.addEventListener("click", () => {
-    if (!allVoted()) {
+    if (!allRated()) {
       tip.classList.add("show");
       window.clearTimeout(approveTipTimer);
       approveTipTimer = window.setTimeout(() => tip.classList.remove("show"), 2500);
@@ -170,11 +169,13 @@ function previewCandidate(candidate: Candidate): void {
 
 function renderCards(candidates: Candidate[] | null): void {
   cardsEl.innerHTML = "";
-  votes.clear();
+  cardsEl.removeAttribute("aria-busy");
+  selectedOptions.clear();
   cardEls.clear();
   currentCandidates = candidates ?? [];
   pendingCandidate = null;
-  for (let i = 0; i < CARD_COUNT; i++) {
+  const count = candidates ? candidates.length : CARD_COUNT;
+  for (let i = 0; i < count; i++) {
     const card = document.createElement("div");
     card.className = "card";
 
@@ -189,31 +190,37 @@ function renderCards(candidates: Candidate[] | null): void {
       footer.className = "card-footer";
       const rating = document.createElement("div");
       rating.className = "card-rating";
-      votes.set(candidate.subpromptNumber, "none");
+      rating.setAttribute("role", "group");
+      rating.setAttribute("aria-label", "Select all that apply to this comment");
+      const selected = new Set<string>();
+      selectedOptions.set(candidate.subpromptNumber, selected);
 
-      const makeVoteButton = (symbol: string, label: string): HTMLButtonElement => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "vote-button";
-        button.textContent = symbol;
-        button.setAttribute("aria-label", label);
-        button.setAttribute("aria-pressed", "false");
-        return button;
-      };
-      const upButton = makeVoteButton("\u{1F44D}", "Thumbs up: I liked this comment");
-      const downButton = makeVoteButton("\u{1F44E}", "Thumbs down: I did not like this comment");
-      const setVote = (value: "up" | "down"): void => {
-        const next: Vote = votes.get(candidate.subpromptNumber) === value ? "none" : value;
-        votes.set(candidate.subpromptNumber, next);
-        upButton.classList.toggle("active", next === "up");
-        downButton.classList.toggle("active", next === "down");
-        upButton.setAttribute("aria-pressed", String(next === "up"));
-        downButton.setAttribute("aria-pressed", String(next === "down"));
-        refreshApprove();
-      };
-      upButton.addEventListener("click", () => setVote("up"));
-      downButton.addEventListener("click", () => setVote("down"));
-      rating.append(upButton, downButton);
+      const boxes = cardOptions.map((option) => {
+        const label = document.createElement("label");
+        label.className = "card-option";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        label.append(input, option);
+        rating.appendChild(label);
+        return { option, label, input };
+      });
+      for (const { option, input } of boxes) {
+        input.addEventListener("change", () => {
+          if (input.checked) {
+            for (const other of selected) {
+              if (isExclusive(option) || isExclusive(other)) selected.delete(other);
+            }
+            selected.add(option);
+          } else {
+            selected.delete(option);
+          }
+          for (const box of boxes) {
+            box.input.checked = selected.has(box.option);
+            box.label.classList.toggle("active", box.input.checked);
+          }
+          refreshApprove();
+        });
+      }
 
       const selectButton = document.createElement("button");
       selectButton.textContent = "Select";
@@ -335,31 +342,75 @@ async function startChat(topic: string): Promise<void> {
     body: JSON.stringify({ participantId, scenarioNumber, topic }),
   });
 
-  await generateCandidates();
+  // The participant answers the topic first; their answer is the first turn sent to Gemini.
+  messageBox.placeholder = FIRST_TURN_PLACEHOLDER;
+  setInputEnabled(true);
+  messageBox.focus();
 }
 
 async function generateCandidates(): Promise<void> {
   setInputEnabled(false);
+  renderLoadingCards();
   const turn = turnCount + 1;
 
   const response = await fetch("/api/chat/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ participantId, scenarioNumber, topic: activeTopic, turn }),
-  });
+    body: JSON.stringify({ participantId, scenarioNumber, topic: activeTopic, turn, conversation }),
+  }).catch(() => null);
+
+  if (!response || !response.ok) {
+    renderGenerationError();
+    return;
+  }
   const body = await response.json();
 
+  cardOptions = body.options as string[];
   renderCards(shuffle(body.candidates as Candidate[]));
+}
+
+// Shown in place of the cards while Gemini generates the responses.
+function renderLoadingCards(): void {
+  renderCards(null);
+  cardsEl.setAttribute("aria-busy", "true");
+  for (const card of Array.from(cardsEl.children)) {
+    card.classList.add("loading");
+    const spinner = document.createElement("div");
+    spinner.className = "spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    card.appendChild(spinner);
+  }
+  const status = document.createElement("div");
+  status.className = "visually-hidden";
+  status.setAttribute("role", "status");
+  status.textContent = "Generating responses...";
+  cardsEl.appendChild(status);
+}
+
+function renderGenerationError(): void {
+  renderCards(null);
+  cardsEl.innerHTML = "";
+  const notice = document.createElement("div");
+  notice.className = "card";
+  const text = document.createElement("div");
+  text.className = "card-content";
+  text.textContent = "Something went wrong generating responses.";
+  const retry = document.createElement("button");
+  retry.textContent = "Try again";
+  retry.addEventListener("click", () => void generateCandidates());
+  notice.append(text, retry);
+  cardsEl.appendChild(notice);
 }
 
 async function finalizeSelection(): Promise<void> {
   const candidate = pendingCandidate;
-  if (!candidate || finalizing || !allVoted()) return;
+  if (!candidate || finalizing || !allRated()) return;
   finalizing = true;
 
-  const candidateVotes: CandidateVote[] = currentCandidates.map((c) => ({
+  const ratings: CandidateRating[] = currentCandidates.map((c) => ({
     subpromptNumber: c.subpromptNumber,
-    vote: votes.get(c.subpromptNumber) ?? "none",
+    // Logged in the order the options are listed, not the order they were clicked.
+    options: cardOptions.filter((option) => selectedOptions.get(c.subpromptNumber)?.has(option)),
   }));
   turnCount += 1;
 
@@ -373,7 +424,7 @@ async function finalizeSelection(): Promise<void> {
       turn: turnCount,
       subpromptNumber: candidate.subpromptNumber,
       text: candidate.text,
-      votes: candidateVotes,
+      ratings,
     }),
   });
 
@@ -381,14 +432,33 @@ async function finalizeSelection(): Promise<void> {
   finalizing = false;
   conversation.push({ role: "assistant", text: candidate.text });
   renderMessages();
-  renderCards(null);
 
   if (turnCount >= TURN_LIMIT) {
+    renderCards(null);
     await endChat("turn_limit");
     return;
   }
 
+  renderReferenceCards(candidate.subpromptNumber);
   showCommentSection();
+}
+
+// While the participant writes their comment, the replies stay up as read-only text
+// (no option boxes or Select buttons) so they can refer back to them.
+function renderReferenceCards(chosenNumber: number): void {
+  const shown = currentCandidates;
+  renderCards(null);
+  cardsEl.innerHTML = "";
+  for (const candidate of shown) {
+    const card = document.createElement("div");
+    card.className = "card reference";
+    card.classList.toggle("selected", candidate.subpromptNumber === chosenNumber);
+    const content = document.createElement("div");
+    content.className = "card-content";
+    content.textContent = candidate.text;
+    card.appendChild(content);
+    cardsEl.appendChild(card);
+  }
 }
 
 async function submitComment(): Promise<void> {
@@ -403,6 +473,7 @@ async function submitComment(): Promise<void> {
   });
 
   hideCommentSection();
+  renderCards(null);
   setInputEnabled(true);
   messageBox.focus();
 }
@@ -414,12 +485,14 @@ async function sendMessage(): Promise<void> {
   await fetch("/api/chat/message", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ participantId, scenarioNumber, topic: activeTopic, turn: turnCount, text }),
+    // A turn starts with the participant's message: message N, candidates N, selection N, comment N.
+    body: JSON.stringify({ participantId, scenarioNumber, topic: activeTopic, turn: turnCount + 1, text }),
   });
 
   conversation.push({ role: "user", text });
   renderMessages();
   messageBox.value = "";
+  messageBox.placeholder = DEFAULT_PLACEHOLDER;
 
   await generateCandidates();
 }
@@ -474,3 +547,13 @@ messageBox.addEventListener("keydown", (event) => {
 
 renderStartButtons();
 renderCards(null);
+
+async function loadTopicText(): Promise<void> {
+  const response = await fetch("/api/topics").catch(() => null);
+  if (!response || !response.ok) return;
+  const { topics: all } = (await response.json()) as { topics: { id: string; text: string }[] };
+  for (const topic of all) topicText.set(topic.id, topic.text);
+  renderTopicBanner();
+}
+
+void loadTopicText();

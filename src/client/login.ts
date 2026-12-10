@@ -14,6 +14,11 @@ for (const field of LOGIN_FIELDS) {
   input.id = field.id;
   input.name = field.id;
   input.required = field.required;
+  if (field.pattern) {
+    input.pattern = field.pattern;
+    input.inputMode = "numeric";
+    input.title = field.patternMessage ?? "";
+  }
 
   form.insertBefore(input, form.querySelector("button"));
   form.insertBefore(label, input);
